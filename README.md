@@ -6,58 +6,43 @@ adapter as the Flutter app in [`../obd2`](../obd2). This is a separate repo
 so the two can be developed/committed independently, kept as a sibling
 folder so it's easy to copy logic across while porting.
 
-**Scope**: only the fuel-economy HUD (what `hud_screen.dart` shows) is being
-ported — live km/L, throttle, speed, L/h, RPM, no-MAF banner. Trip logging,
-cost tracking, vehicle profiles, CSV import etc. stay in the phone app; this
-firmware has no persistent trip storage.
+**Scope**: only the fuel-economy HUD (what `hud_view.dart`'s big-number
+template shows) is ported — live km/L, throttle, speed, L/h, RPM, no-MAF
+banner, connection-lost state. Trip logging, cost tracking, vehicle
+profiles, CSV import, the bar-graph HUD template, mirror mode, and settings
+UI all stay in the phone app / are future work here; this firmware has no
+persistent trip storage and no touch input yet.
 
 Why a rewrite and not a port in the usual sense: the ESP32-S3 is a
 microcontroller (FreeRTOS, no OS, a few hundred KB RAM + PSRAM) — it cannot
 run the Flutter/Dart engine at all. The transport, PID-decode, and
 fuel-economy math are pure logic with no Flutter dependency, so those port
-almost line-for-line into C++ (done — see below). The UI is rebuilt in LVGL.
+almost line-for-line into C++. The UI is rebuilt in LVGL.
 
-## Which display do I have? — READ BEFORE WIRING UP THE PANEL
+## Display: confirmed
 
-Community docs for "JC4827W543"/"JC4827W543C" disagree on the display
-interface, because Guition has shipped at least two revisions under similar
-names:
+Physically checked on this unit: the FPC cable from mainboard to panel is
+narrow (~8-10 pins) → **QSPI panel, NV3041A controller**. `env:qspi_nv3041a`
+in `platformio.ini` (also the `default_envs`) targets this and is what
+`display.cpp` is written against.
 
-- **QSPI panel, NV3041A controller** — narrow ~8-10 pin FPC cable from
-  mainboard to panel. This matches the dedicated teardown of the `-C`
-  (capacitive touch) SKU at [atomic14.com](https://www.atomic14.com/esp32/boards/guition-jc4827w543/).
-  `env:qspi_nv3041a` in `platformio.ini` targets this.
-- **RGB-parallel panel** (Sunton `ESP32_4827S043`-style pinout: separate
-  DE/VSYNC/HSYNC/PCLK + R/G/B lines) — wide ~24-40 pin FPC cable. Documented
-  for a JC4827W543 board in [OldNKrusty's PlatformIO guide](https://github.com/OldNKrusty/JC4827W543-ESP32S3-Guide).
-  `env:rgb_parallel` targets this.
+An alternate RGB-parallel pinout (Sunton `ESP32_4827S043`-style) is
+documented for some boards sharing this model name, and `env:rgb_parallel`
+is kept in `platformio.ini` for reference only — it is **not** used on this
+unit and `display.cpp`/`hud_screen.cpp` do not support it.
 
-**Before writing display code**: open the board and look at the ribbon cable
-between the mainboard and the screen. Narrow cable (~8-10 wires) → QSPI/
-NV3041A. Wide ribbon (~24+ wires) → RGB parallel. If you bought it new,
-photos in the listing description are usually good enough — no need to
-disassemble anything.
+Pins in use (QSPI):
 
-Everything in this repo except the (not-yet-written) LVGL panel driver is
-display-agnostic and works under either `platformio.ini` env.
-
-Reference pin tables (unverified against your physical unit — confirm before
-using):
-
-**QSPI (NV3041A)** — CS 45, SCK 47, D0 21, D1 48, D2 40, D3 39, Backlight 1.
-GT911 touch: SDA 8, SCL 4, RST 38, INT 3.
-
-**RGB parallel** — DE 40, VSYNC 41, HSYNC 39, PCLK 42, R0-R4
-{45,48,47,21,14}, G0-G5 {5,6,7,15,16,4}, B0-B4 {8,3,46,9,1}, Backlight 2.
-GT911 touch: SDA 8, SCL 4, INT 3, RST 38.
+- Display (QSPI): CS 45, SCK 47, D0 21, D1 48, D2 40, D3 39, Backlight 1
+- Touch (GT911, not wired up yet): SDA 8, SCL 4, RST 38, INT 3
 
 ## Board facts (confirmed)
 
 - ESP32-S3-WROOM-1, dual-core 240MHz
-- **4MB flash / 8MB PSRAM** (not 16MB — this is a tight fit with LVGL + WiFi;
+- **4MB flash / 8MB PSRAM** (not 16MB — tight fit with LVGL + WiFi;
   `platformio.ini` uses `huge_app.csv` for a bigger app partition since we
   don't need an OTA slot)
-- 480x272, GT911 capacitive touch
+- 480x272, GT911 capacitive touch (unused by this firmware so far)
 - WiFi + Bluetooth (BLE only — no Classic/SPP, irrelevant here since we're
   using the adapter's WiFi mode)
 
@@ -76,9 +61,12 @@ ObdService                 (src/obd_service.cpp)     — FreeRTOS task, poll loo
    • computes km/L, L/h, session avg km/L    (fuel_calc.cpp)
    • writes into a mutex-protected ObdData struct
         ▼
-main.cpp (loop())          — currently prints snapshot() to Serial
-        ▼  (TODO)
-LVGL HUD screen             — pending display-variant confirmation above
+main.cpp (loop())          — HudScreen::update() + Display::tick() every ~5ms,
+                              plus a 1Hz Serial log line
+        ▼
+Display (src/display.cpp)  — Arduino_GFX QSPI/NV3041A panel + LVGL init/flush
+        ▼
+HudScreen (src/hud_screen.cpp) — the actual widgets (LVGL)
 ```
 
 | File | Ported from | Status |
@@ -87,21 +75,34 @@ LVGL HUD screen             — pending display-variant confirmation above
 | `include/pids.h` / `src/pids.cpp` | `obd2/lib/pids.dart` | done |
 | `include/obd_transport.h` / `src/obd_transport.cpp` | `obd2/lib/obd_transport.dart` + `wifi_transport.dart` | done (WiFi only; raw CAN monitor mode not ported) |
 | `include/obd_service.h` / `src/obd_service.cpp` | `obd2/lib/obd_service.dart` | done |
-| `src/main.cpp` | `obd2/lib/hud_screen.dart` (partial) | Serial-only stub; LVGL not wired up |
+| `include/display.h` / `src/display.cpp` | — (new, no Dart equivalent) | done for QSPI/NV3041A; touch not wired up |
+| `include/hud_screen.h` / `src/hud_screen.cpp` | `obd2/lib/hud_view.dart` (big-number template only) | done; layout redrawn for 480x272 landscape, see file header comment for deviations |
+| `src/main.cpp` | `obd2/lib/hud_screen.dart` (partial) | wires WiFi + ObdService + Display + HudScreen together |
+
+**Not yet ported / out of scope for now**: `hud_view.dart`'s bar-graph
+template, the mirror-for-windshield transform, the back button/navigation,
+`obd_settings.dart` (adapter host/port + hudColor are hardcoded in
+`main.cpp`/`hud_screen.cpp` for now), GT911 touch input.
 
 ## Build
 
 Requires [PlatformIO](https://platformio.org/) (`pip install -U platformio`
-or the VS Code extension) — not installed on this machine yet.
+or the VS Code extension) — **not installed on this machine**, so none of
+this code has been compiled yet, only hand-reviewed against the Dart
+source. First thing to do on a machine with PlatformIO: `pio test -e native`
+to check the hardware-free logic, then `pio run -e qspi_nv3041a` to check
+everything else actually compiles — expect to have to fix real build errors
+(wrong Arduino_GFX API names/signatures are the most likely culprit; the
+`Arduino_ESP32QSPI`/`Arduino_NV3041A` constructor calls in `display.cpp`
+were checked against a working example for this exact board, but versions
+drift).
 
 ```sh
 # host-side unit tests for the pure logic, no hardware needed:
 pio test -e native
 
-# once you've confirmed the display variant above:
-pio run -e qspi_nv3041a -t upload -t monitor
-# or
-pio run -e rgb_parallel -t upload -t monitor
+# build/flash the firmware (env:qspi_nv3041a is the default):
+pio run -t upload -t monitor
 ```
 
 Before first upload, edit `kAdapterSsid` / `kAdapterPassword` in
@@ -110,13 +111,13 @@ Before first upload, edit `kAdapterSsid` / `kAdapterPassword` in
 ## Plan / next steps
 
 1. ~~Scaffold project, port transport + PID decode + fuel-calc logic~~ done
-2. **Confirm display variant** (see above), pick a `platformio.ini` env
-3. Bring up the panel + touch alone (vendor/library demo) before touching OBD code
-4. Validate WiFi + ELM327 connection via the current Serial-only `main.cpp`
-5. Build the LVGL HUD screen (big km/L label, throttle/speed/L·h/RPM,
-   no-MAF banner) mirroring `hud_screen.dart`
-6. Wire LVGL screen to `ObdService::snapshot()` on an `lv_timer` (~200-300ms)
-7. Settings: NVS-persisted adapter host/port, mirroring `obd_settings.dart`
+2. ~~Confirm display variant~~ done — QSPI/NV3041A
+3. ~~Write display driver + LVGL HUD screen~~ done, unverified (no compiler on this machine yet)
+4. **Install PlatformIO and get it actually building** — first real hardware milestone
+5. Bring up the panel alone first if the full firmware doesn't come up clean (isolate display bring-up from WiFi/OBD bring-up)
+6. Validate WiFi + ELM327 connection via the Serial log line in `main.cpp`
+7. GT911 touch + a minimal settings screen (adapter host/port, mirroring `obd_settings.dart`), stored in NVS
+8. Consider the bar-graph HUD template and session-average marker if wanted
 
 ## Accuracy notes
 
