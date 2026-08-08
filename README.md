@@ -119,6 +119,10 @@ Before first upload, edit `kAdapterSsid` / `kAdapterPassword` in
 7. GT911 touch + a minimal settings screen (adapter host/port, mirroring `obd_settings.dart`), stored in NVS
 8. Consider the bar-graph HUD template and session-average marker if wanted
 
+Step-by-step walkthrough for where things stand right now (install →
+build → flash-display-only → flash-with-OBD): see
+[NEXT_STEPS.md](NEXT_STEPS.md).
+
 ## Accuracy notes
 
 Same as the Flutter app (see `obd2/CLAUDE.md` §8) — AFR fixed at 14.7,
