@@ -5,8 +5,9 @@
 //       no hardcoded SSID/password)
 //   [x] poll fuel-economy PIDs (ObdService, ported logic)
 //   [x] LVGL HUD screen (QSPI/NV3041A panel, confirmed via physical FPC check)
-//   [ ] settings screen / NVS-persisted adapter host+port
-//   [ ] touch input (not needed yet -- this HUD is read-only)
+//   [x] touch input (GT911) + a settings screen with an on-device WiFi
+//       picker (WifiSetup: scan/pick/type-password/connect, no phone
+//       needed) -- no NVS-persisted adapter host/port yet
 #include <math.h>
 
 #include <Arduino.h>
@@ -17,6 +18,8 @@
 #include "hud_screen.h"
 #include "obd_service.h"
 #include "obd_transport.h"
+#include "touch.h"
+#include "wifi_setup.h"
 
 // DEMO MODE: skips WiFi/ELM327 entirely and feeds the HUD synthetic,
 // animated data instead -- lets the display/layout be checked without the
@@ -85,10 +88,10 @@ void setup() {
   delay(300);  // let USB-CDC settle
   Serial.println("obd2-esp32-hud starting");
 
-  // Escape hatch to pick a different network later -- there's no touch
-  // input yet to build a real settings button. Send "resetwifi" over Serial
-  // in the first 2s after a reset to forget the saved network and reopen
-  // the config portal on this boot.
+  // Secondary escape hatch (the settings screen's "Reconfigure WiFi" button
+  // is the normal way now): send "resetwifi" over Serial in the first 2s
+  // after a reset to forget the saved network and reopen the config portal
+  // on this boot. Useful if touch isn't working for some reason.
   Serial.println("(send 'resetwifi' now to forget the saved WiFi network)");
   for (uint32_t start = millis(); millis() - start < 2000;) {
     if (Serial.available() && Serial.readStringUntil('\n') == "resetwifi") {
@@ -99,7 +102,10 @@ void setup() {
   }
 
   Display::init();
+  Touch::init();
   HudScreen::init();
+  WifiSetup::init();
+  HudScreen::setReconfigureWifiHandler(WifiSetup::open);
   HudScreen::update(obd.snapshot());  // shows "Connection lost..." immediately
 
   if (kDemoMode) {

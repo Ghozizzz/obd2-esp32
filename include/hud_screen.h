@@ -22,14 +22,31 @@
 //     use case so far.
 //   - The "No MAF" banner text drops the em dash for a plain hyphen -- the
 //     built-in LVGL font glyph set doesn't include it.
-//   - No settings/back button (no navigation stack on this firmware).
+//   - A small always-visible "SET" button (top-right, needs Touch::init())
+//     opens a one-screen settings overlay with a "Reconfigure WiFi" button
+//     (see WifiSetup) that scans/picks/enters-password/connects entirely on
+//     this touchscreen -- no phone needed, unlike the WiFiManager captive
+//     portal in main.cpp (kept only as the boot-time bootstrap/fallback).
+//     Still no navigation *stack* -- just this one overlay and a way back.
 namespace HudScreen {
 
 // Build the screen's widgets once. Call after Display::init().
 void init();
 
 // Push a new snapshot to the widgets. Cheap to call every tick -- LVGL only
-// repaints labels whose text actually changed.
+// repaints labels whose text actually changed. A no-op while the settings
+// overlay (or anything opened from it, e.g. WifiSetup) is open, so it
+// doesn't fight those for visibility.
 void update(const ObdData& d);
+
+// Called when the settings screen's "Reconfigure WiFi" button is tapped.
+// Wired to WifiSetup::open() in main.cpp.
+void setReconfigureWifiHandler(void (*handler)());
+
+// Hides any HudScreen overlay (currently just the settings screen) and
+// returns to the main HUD. Public so other modules opened *from* settings
+// (WifiSetup's cancel button) can back all the way out, not just settings'
+// own "Back" button.
+void closeOverlay();
 
 }  // namespace HudScreen

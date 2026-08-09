@@ -18,6 +18,10 @@ constexpr uint32_t kTrackBg = 0x242424;  // bar track background
 
 lv_obj_t* g_content = nullptr;       // connected-state widgets
 lv_obj_t* g_disconnected = nullptr;  // "Connection lost..." widgets
+lv_obj_t* g_settings = nullptr;      // settings overlay
+lv_obj_t* g_settingsBtn = nullptr;   // top-right "SET" button that opens it
+bool g_settingsOpen = false;
+void (*g_reconfigureWifiHandler)() = nullptr;
 
 lv_obj_t* g_banner = nullptr;
 lv_obj_t* g_speedCanvas = nullptr;
@@ -87,6 +91,47 @@ void drawSpeedCanvas(lv_obj_t* canvas, int speed) {
   }
 }
 
+// A bordered, yellow-on-black button with a centered text label -- the one
+// look used for both settings-screen buttons.
+lv_obj_t* makeSettingsButton(lv_obj_t* parent, lv_coord_t w, lv_coord_t h, const char* text) {
+  lv_obj_t* btn = lv_btn_create(parent);
+  lv_obj_set_size(btn, w, h);
+  lv_obj_set_style_bg_color(btn, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(btn, lv_color_hex(kYellow), 0);
+  lv_obj_set_style_border_width(btn, 2, 0);
+  lv_obj_set_style_radius(btn, 8, 0);
+
+  lv_obj_t* label = lv_label_create(btn);
+  lv_obj_set_style_text_font(label, &lv_font_montserrat_24, 0);
+  lv_obj_set_style_text_color(label, lv_color_hex(kYellow), 0);
+  lv_label_set_text(label, text);
+  lv_obj_center(label);
+  return btn;
+}
+
+void openSettings(lv_event_t*) {
+  g_settingsOpen = true;
+  lv_obj_add_flag(g_content, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(g_settingsBtn, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
+}
+
+void doCloseOverlay() {
+  g_settingsOpen = false;
+  lv_obj_add_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(g_settingsBtn, LV_OBJ_FLAG_HIDDEN);
+  // Leaves g_content/g_disconnected both hidden -- the next update() call
+  // (every ~5ms from main.cpp's loop()) picks the right one again.
+}
+
+void backButtonTapped(lv_event_t*) { doCloseOverlay(); }
+
+void reconfigureWifiTapped(lv_event_t*) {
+  if (g_reconfigureWifiHandler) g_reconfigureWifiHandler();
+}
+
 }  // namespace
 
 namespace HudScreen {
@@ -96,12 +141,25 @@ void init() {
   lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
   lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
+  // --- Settings entry point: small top-right button, on `screen` directly
+  // (not g_content/g_disconnected) so it's visible in both connected and
+  // disconnected states ---
+  g_settingsBtn = makeSettingsButton(screen, 60, 32, "SET");
+  lv_obj_set_style_text_font(lv_obj_get_child(g_settingsBtn, 0), &lv_font_montserrat_14, 0);
+  lv_obj_align(g_settingsBtn, LV_ALIGN_TOP_RIGHT, -6, 6);
+  lv_obj_add_event_cb(g_settingsBtn, openSettings, LV_EVENT_CLICKED, nullptr);
+
   // --- Connected content ---
   g_content = lv_obj_create(screen);
   lv_obj_remove_style_all(g_content);
   lv_obj_set_size(g_content, LV_PCT(100), LV_PCT(100));
   lv_obj_set_style_bg_opa(g_content, LV_OPA_TRANSP, 0);
   lv_obj_clear_flag(g_content, LV_OBJ_FLAG_SCROLLABLE);
+  // Objects are clickable by default (lv_obj_remove_style_all only strips
+  // styles, not flags) -- left on, this full-screen, later-created (so
+  // topmost-in-z-order) container would silently swallow every tap meant
+  // for g_settingsBtn underneath it, transparent background or not.
+  lv_obj_clear_flag(g_content, LV_OBJ_FLAG_CLICKABLE);
 
   g_banner = lv_label_create(g_content);
   lv_obj_set_style_text_font(g_banner, &lv_font_montserrat_14, 0);
@@ -161,6 +219,7 @@ void init() {
   lv_obj_set_size(g_disconnected, LV_PCT(100), LV_PCT(100));
   lv_obj_set_style_bg_opa(g_disconnected, LV_OPA_TRANSP, 0);
   lv_obj_clear_flag(g_disconnected, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_clear_flag(g_disconnected, LV_OBJ_FLAG_CLICKABLE);  // see g_content's comment above
 
   lv_obj_t* lostLabel = lv_label_create(g_disconnected);
   lv_obj_set_style_text_font(lostLabel, &lv_font_montserrat_24, 0);
@@ -178,9 +237,44 @@ void init() {
   lv_label_set_text(g_errorLabel, "");
 
   lv_obj_add_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
+
+  // --- Settings overlay ---
+  g_settings = lv_obj_create(screen);
+  lv_obj_remove_style_all(g_settings);
+  lv_obj_set_size(g_settings, LV_PCT(100), LV_PCT(100));
+  lv_obj_set_style_bg_color(g_settings, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(g_settings, LV_OPA_COVER, 0);
+  lv_obj_clear_flag(g_settings, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t* title = lv_label_create(g_settings);
+  lv_obj_set_style_text_font(title, &lv_font_montserrat_24, 0);
+  lv_obj_set_style_text_color(title, lv_color_hex(kYellow), 0);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 20);
+  lv_label_set_text(title, "Settings");
+
+  lv_obj_t* wifiBtn = makeSettingsButton(g_settings, 320, 64, "Reconfigure WiFi");
+  lv_obj_align(wifiBtn, LV_ALIGN_CENTER, 0, -30);
+  lv_obj_add_event_cb(wifiBtn, reconfigureWifiTapped, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t* wifiNote = lv_label_create(g_settings);
+  lv_obj_set_style_text_font(wifiNote, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(wifiNote, lv_color_hex(kWhite54), 0);
+  lv_obj_set_width(wifiNote, 360);
+  lv_label_set_long_mode(wifiNote, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(wifiNote, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align_to(wifiNote, wifiBtn, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
+  lv_label_set_text(wifiNote, "Scan for and connect to a network right here");
+
+  lv_obj_t* backBtn = makeSettingsButton(g_settings, 200, 50, "Back");
+  lv_obj_align(backBtn, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_obj_add_event_cb(backBtn, backButtonTapped, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_add_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
 }
 
 void update(const ObdData& d) {
+  if (g_settingsOpen) return;  // don't fight the settings overlay for visibility
+
   if (!d.connected) {
     lv_obj_clear_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(g_content, LV_OBJ_FLAG_HIDDEN);
@@ -203,5 +297,9 @@ void update(const ObdData& d) {
   if (barValue > kThrottleBarMax) barValue = kThrottleBarMax;
   lv_bar_set_value(g_throttleBar, (int)barValue, LV_ANIM_OFF);
 }
+
+void setReconfigureWifiHandler(void (*handler)()) { g_reconfigureWifiHandler = handler; }
+
+void closeOverlay() { doCloseOverlay(); }
 
 }  // namespace HudScreen
