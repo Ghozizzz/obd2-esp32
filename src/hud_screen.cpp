@@ -1,50 +1,90 @@
 #include "hud_screen.h"
 
+#include <esp_heap_caps.h>
 #include <lvgl.h>
 #include <stdio.h>
 
 namespace {
 
-// Colors matched to ../obd2/lib/hud_view.dart's Material constants.
-constexpr uint32_t kAccent = 0x18FFFF;     // cyanAccent (default hudColor)
-constexpr uint32_t kOrange = 0xFFAB40;     // orangeAccent (no-MAF banner)
-constexpr uint32_t kRed = 0xFF5252;        // redAccent (error text)
-constexpr uint32_t kWhite54 = 0xB0B0B0;    // approximation, no alpha blending
-constexpr uint32_t kWhite38 = 0x808080;
-constexpr uint32_t kTrackBg = 0x242424;    // approximates Colors.white12 on black
+// Yellow-on-black, chosen for windshield-HUD legibility: a bright,
+// saturated color reflects clearly off glass. The earlier cyan/white
+// scheme was inherited from the phone app, which doesn't have this
+// constraint.
+constexpr uint32_t kYellow = 0xFFFF00;
+constexpr uint32_t kOrange = 0xFFAB40;   // no-MAF banner
+constexpr uint32_t kRed = 0xFF5252;      // error text (disconnected screen)
+constexpr uint32_t kWhite54 = 0xB0B0B0;  // disconnected screen text
+constexpr uint32_t kTrackBg = 0x242424;  // bar track background
 
 lv_obj_t* g_content = nullptr;       // connected-state widgets
 lv_obj_t* g_disconnected = nullptr;  // "Connection lost..." widgets
 
 lv_obj_t* g_banner = nullptr;
-lv_obj_t* g_kmlValue = nullptr;
-lv_obj_t* g_throttleLabel = nullptr;
+lv_obj_t* g_speedCanvas = nullptr;
 lv_obj_t* g_throttleBar = nullptr;
 lv_obj_t* g_errorLabel = nullptr;
 
-struct StatWidgets {
-  lv_obj_t* value;
-  lv_obj_t* caption;
-};
-StatWidgets g_speedStat;
-StatWidgets g_lphStat;
-StatWidgets g_rpmStat;
+// LVGL's built-in fonts top out at 48pt (see lv_conf.h) -- there's no bigger
+// bitmap font to switch to, so the km/h number is drawn at 48pt onto a small
+// offscreen canvas and then scaled up via lv_img_set_zoom(). This -- rather
+// than lv_obj's generic transform_zoom style applied directly to a label --
+// is the scaling path LVGL widgets actually implement support for
+// (an lv_canvas *is* an lv_img with a writable buffer, and lv_img computes
+// its own extended draw area for zoom correctly; a plain lv_label does not,
+// and silently failed to render at all when transform_zoom was tried on it
+// directly). 256 == 100%; ~1.64x reads clearly bigger without the digits
+// clipping the top of the screen or colliding with the "km/h" caption.
+constexpr int16_t kSpeedZoom = 420;
+constexpr lv_coord_t kSpeedCanvasW = 160;  // unzoomed px -- generous for "0".."999"
+constexpr lv_coord_t kSpeedCanvasH = 60;
+lv_color_t* g_speedCanvasBuf = nullptr;
 
-StatWidgets makeStat(lv_obj_t* parent, lv_coord_t x, lv_coord_t y,
-                      const char* caption) {
-  StatWidgets s;
-  s.value = lv_label_create(parent);
-  lv_obj_set_style_text_font(s.value, &lv_font_montserrat_24, 0);
-  lv_obj_set_style_text_color(s.value, lv_color_white(), 0);
-  lv_obj_align(s.value, LV_ALIGN_TOP_LEFT, x, y);
-  lv_label_set_text(s.value, "0");
+// The bar's scale is 0-25, not the ECU's full 0-100% throttle range: normal
+// cruising throttle position is usually well under 25%, so this gives that
+// range far more resolution. The label above the bar still shows the real
+// (unclamped) percentage; only the bar fill is capped at this scale.
+constexpr int kThrottleBarMax = 25;
 
-  s.caption = lv_label_create(parent);
-  lv_obj_set_style_text_font(s.caption, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(s.caption, lv_color_hex(kWhite38), 0);
-  lv_obj_align_to(s.caption, s.value, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
-  lv_label_set_text(s.caption, caption);
-  return s;
+// A tick label centered under the point on the bar corresponding to value
+// `v` (0..kThrottleBarMax), matching the bar's own alignment/geometry.
+void makeThrottleTick(lv_obj_t* parent, lv_coord_t barLeft, lv_coord_t barWidth,
+                       lv_coord_t y, int v) {
+  lv_obj_t* tick = lv_label_create(parent);
+  lv_obj_set_style_text_font(tick, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(tick, lv_color_hex(kYellow), 0);
+  char buf[4];
+  snprintf(buf, sizeof(buf), "%d", v);
+  lv_label_set_text(tick, buf);
+  lv_obj_update_layout(tick);  // so get_width below reflects the text just set
+  const lv_coord_t centerX = barLeft + (barWidth * v) / kThrottleBarMax;
+  lv_obj_set_pos(tick, centerX - lv_obj_get_width(tick) / 2, y);
+}
+
+// Redraws the km/h canvas: solid black fill (matches the screen behind it,
+// since LV_IMG_CF_TRUE_COLOR has no per-pixel alpha to blend a transparent
+// one) then the value centered on top in yellow.
+//
+// The built-in Montserrat fonts compiled in (lv_conf.h) are regular weight
+// only -- no bold cut -- so bold is faked by drawing the same text several
+// times at 1px offsets ("faux bold"), thickening every stroke. Offsets are
+// in these unzoomed canvas pixels, so they end up ~kSpeedZoom/256 px thick
+// once lv_img_set_zoom scales the whole canvas up.
+void drawSpeedCanvas(lv_obj_t* canvas, int speed) {
+  lv_canvas_fill_bg(canvas, lv_color_black(), LV_OPA_COVER);
+
+  lv_draw_label_dsc_t dsc;
+  lv_draw_label_dsc_init(&dsc);
+  dsc.color = lv_color_hex(kYellow);
+  dsc.font = &lv_font_montserrat_48;
+  dsc.align = LV_TEXT_ALIGN_CENTER;
+
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%d", speed);
+  const lv_coord_t y = (kSpeedCanvasH - dsc.font->line_height) / 2;
+  static const lv_coord_t kOffsets[][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+  for (const auto& o : kOffsets) {
+    lv_canvas_draw_text(canvas, o[0], y + o[1], kSpeedCanvasW, &dsc, buf);
+  }
 }
 
 }  // namespace
@@ -75,37 +115,45 @@ void init() {
   lv_label_set_text(g_banner, "No MAF - using speed-density estimate (QR25)");
   lv_obj_add_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
 
-  g_kmlValue = lv_label_create(g_content);
-  lv_obj_set_style_text_font(g_kmlValue, &lv_font_montserrat_48, 0);
-  lv_obj_set_style_text_color(g_kmlValue, lv_color_hex(kAccent), 0);
-  lv_obj_align(g_kmlValue, LV_ALIGN_TOP_MID, 0, 20);
-  lv_label_set_text(g_kmlValue, "0.0");
+  // --- km/h: the only headline number now, drawn onto a canvas and scaled
+  // up via lv_img_set_zoom (see kSpeedZoom/kSpeedCanvasW/H above). Zoom is a
+  // pure render-time transform -- the object's logical box stays at the
+  // unzoomed canvas size -- so the caption below is placed at a fixed pixel
+  // position rather than via lv_obj_align_to(), which would align to that
+  // small unzoomed box and end up overlapping the visually bigger number.
+  g_speedCanvasBuf = (lv_color_t*)heap_caps_malloc(
+      kSpeedCanvasW * kSpeedCanvasH * sizeof(lv_color_t), MALLOC_CAP_SPIRAM);
+  g_speedCanvas = lv_canvas_create(g_content);
+  lv_canvas_set_buffer(g_speedCanvas, g_speedCanvasBuf, kSpeedCanvasW, kSpeedCanvasH,
+                        LV_IMG_CF_TRUE_COLOR);
+  lv_img_set_zoom(g_speedCanvas, kSpeedZoom);
+  lv_obj_align(g_speedCanvas, LV_ALIGN_TOP_MID, 0, 26);
+  drawSpeedCanvas(g_speedCanvas, 0);
 
-  lv_obj_t* kmlCaption = lv_label_create(g_content);
-  lv_obj_set_style_text_font(kmlCaption, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(kmlCaption, lv_color_hex(kWhite54), 0);
-  lv_obj_align_to(kmlCaption, g_kmlValue, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
-  lv_label_set_text(kmlCaption, "km / L");
+  lv_obj_t* speedCaption = lv_label_create(g_content);
+  lv_obj_set_style_text_font(speedCaption, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(speedCaption, lv_color_hex(kYellow), 0);
+  lv_obj_align(speedCaption, LV_ALIGN_TOP_MID, 0, 100);
+  lv_label_set_text(speedCaption, "km/h");
 
-  g_throttleLabel = lv_label_create(g_content);
-  lv_obj_set_style_text_font(g_throttleLabel, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(g_throttleLabel, lv_color_hex(kWhite54), 0);
-  lv_obj_align(g_throttleLabel, LV_ALIGN_TOP_LEFT, 20, 100);
-  lv_label_set_text(g_throttleLabel, "Throttle 0%");
-
+  // --- Throttle: just the (enlarged) bar, no percentage label -- with tick
+  // labels marking the 0-25 scale (see kThrottleBarMax) ---
+  constexpr lv_coord_t kBarWidth = 440;
+  constexpr lv_coord_t kBarLeft = (480 - kBarWidth) / 2;
+  constexpr lv_coord_t kBarY = 150;
   g_throttleBar = lv_bar_create(g_content);
-  lv_obj_set_size(g_throttleBar, 440, 14);
-  lv_obj_align(g_throttleBar, LV_ALIGN_TOP_LEFT, 20, 118);
+  lv_obj_set_size(g_throttleBar, kBarWidth, 60);
+  lv_obj_set_pos(g_throttleBar, kBarLeft, kBarY);
   lv_obj_set_style_bg_color(g_throttleBar, lv_color_hex(kTrackBg), 0);
   lv_obj_set_style_bg_opa(g_throttleBar, LV_OPA_COVER, 0);
-  lv_obj_set_style_bg_color(g_throttleBar, lv_color_hex(kAccent), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(g_throttleBar, lv_color_hex(kYellow), LV_PART_INDICATOR);
   lv_obj_set_style_bg_opa(g_throttleBar, LV_OPA_COVER, LV_PART_INDICATOR);
-  lv_bar_set_range(g_throttleBar, 0, 100);
+  lv_bar_set_range(g_throttleBar, 0, kThrottleBarMax);
   lv_bar_set_value(g_throttleBar, 0, LV_ANIM_OFF);
 
-  g_speedStat = makeStat(g_content, 40, 150, "km/h");
-  g_lphStat = makeStat(g_content, 210, 150, "L/h");
-  g_rpmStat = makeStat(g_content, 370, 150, "rpm");
+  for (int v = 0; v <= kThrottleBarMax; v += 5) {
+    makeThrottleTick(g_content, kBarLeft, kBarWidth, kBarY + 64, v);
+  }
 
   // --- Disconnected content ---
   g_disconnected = lv_obj_create(screen);
@@ -148,22 +196,12 @@ void update(const ObdData& d) {
     lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
   }
 
-  char buf[32];
-  snprintf(buf, sizeof(buf), "%.1f", d.kmPerLiter);
-  lv_label_set_text(g_kmlValue, buf);
+  drawSpeedCanvas(g_speedCanvas, d.speed);
 
-  snprintf(buf, sizeof(buf), "Throttle %.0f%%", d.throttle);
-  lv_label_set_text(g_throttleLabel, buf);
-  lv_bar_set_value(g_throttleBar, (int)(d.throttle < 0 ? 0 : d.throttle), LV_ANIM_OFF);
-
-  snprintf(buf, sizeof(buf), "%d", d.speed);
-  lv_label_set_text(g_speedStat.value, buf);
-
-  snprintf(buf, sizeof(buf), "%.1f", d.litersPerHour);
-  lv_label_set_text(g_lphStat.value, buf);
-
-  snprintf(buf, sizeof(buf), "%d", d.rpm);
-  lv_label_set_text(g_rpmStat.value, buf);
+  double barValue = d.throttle;
+  if (barValue < 0) barValue = 0;
+  if (barValue > kThrottleBarMax) barValue = kThrottleBarMax;
+  lv_bar_set_value(g_throttleBar, (int)barValue, LV_ANIM_OFF);
 }
 
 }  // namespace HudScreen

@@ -51,8 +51,18 @@ void init() {
 
   g_bus = new Arduino_ESP32QSPI(kPinCs, kPinSck, kPinD0, kPinD1, kPinD2,
                                  kPinD3);
+  // rotation=0 came up mirrored 180° on the physical unit (confirmed via
+  // first flash) -- 2 flips it right-side up while keeping the 480x272
+  // landscape aspect (1/3 would instead swap to portrait 272x480).
+  //
+  // ips=false (confirmed via first flash too): Arduino_NV3041A::tftInit()
+  // always ends with invertDisplay(false), which sends NV3041A_INVON
+  // whenever ips ^ false == true -- i.e. whenever ips is true. This panel
+  // isn't the inverted-polarity type, so ips=true made every color render
+  // as its exact complement (black<->white, yellow<->blue). ips=false makes
+  // that same call send NV3041A_INVOFF instead.
   g_panel = new Arduino_NV3041A(g_bus, GFX_NOT_DEFINED /* RST */,
-                                 0 /* rotation */, true /* IPS */);
+                                 2 /* rotation */, false /* IPS */);
   g_panel->begin();
   g_panel->fillScreen(BLACK);
 

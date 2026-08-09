@@ -1,37 +1,83 @@
 // obd2-esp32-hud — bring-up stage.
 //
 // Current scope (see README.md for the full plan):
-//   [x] join the ELM327 adapter's WiFi
+//   [x] join the ELM327 adapter's WiFi (scan/pick/remember via WiFiManager,
+//       no hardcoded SSID/password)
 //   [x] poll fuel-economy PIDs (ObdService, ported logic)
 //   [x] LVGL HUD screen (QSPI/NV3041A panel, confirmed via physical FPC check)
 //   [ ] settings screen / NVS-persisted adapter host+port
 //   [ ] touch input (not needed yet -- this HUD is read-only)
+#include <math.h>
+
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiManager.h>
 
 #include "display.h"
 #include "hud_screen.h"
 #include "obd_service.h"
 #include "obd_transport.h"
 
-// TODO: replace with your adapter's WiFi AP credentials (Settings > WiFi on
-// most ELM327 WiFi dongles, or check the adapter's manual/label). Many ship
-// with an open AP or a fixed password like "12345678".
-static const char* kAdapterSsid = "WiFi_OBDII";
-static const char* kAdapterPassword = "";
+// DEMO MODE: skips WiFi/ELM327 entirely and feeds the HUD synthetic,
+// animated data instead -- lets the display/layout be checked without the
+// car running (no adapter to join). Set back to false + reflash to return
+// to the real adapter path.
+constexpr bool kDemoMode = true;
 
 static Elm327Transport transport("192.168.0.10", 35000);
 static ObdService obd(transport);
+static WiFiManager wm;
 
+// Smoothly varying fake readings (sine waves at different periods so speed/
+// rpm/throttle/L-per-h don't all peak together) -- enough to see every HUD
+// element move, including a km/L idle guard at the low points and both the
+// MAF/no-MAF banner states (toggles every 15s).
+static ObdData demoSnapshot() {
+  const double t = millis() / 1000.0;
+
+  ObdData d;
+  d.connected = true;
+  d.mafSupported = fmod(t, 30.0) < 15.0;
+  d.speed = static_cast<int>(40 + 35 * sin(t / 6.0));
+  if (d.speed < 0) d.speed = 0;
+  d.rpm = static_cast<int>(1800 + 900 * sin(t / 5.0));
+  d.throttle = 25 + 15 * sin(t / 4.0);
+  d.litersPerHour = 3.0 + 1.8 * sin(t / 7.0);
+  if (d.litersPerHour < 0.1) d.litersPerHour = 0.1;
+  d.kmPerLiter = d.speed > 0 ? d.speed / d.litersPerHour : 0.0;  // fuel_calc.dart's idle guard
+  d.avgKmPerLiter = 12.4;  // static stand-in for the session average
+  return d;
+}
+
+// Shown on the HUD while the config portal is open, so "nothing is
+// happening" doesn't look like a crash.
+static void showWifiSetupMessage() {
+  ObdData d;
+  d.connected = false;
+  d.hasError = true;
+  d.error = "Connect your phone to WiFi \"OBD-HUD-Setup\" to pick the adapter's network";
+  HudScreen::update(d);
+}
+
+// Joins the ELM327 adapter's WiFi AP. No SSID/password is hardcoded: on
+// first boot (or after a "resetwifi" over Serial) there's nothing saved, so
+// this opens a config portal AP ("OBD-HUD-Setup") with a captive page where
+// you scan/pick the real network and enter its password -- WiFiManager then
+// persists it (ESP32's own WiFi NVS storage) so every later boot reconnects
+// automatically with no portal needed.
 static void connectWifi() {
-  Serial.printf("Joining %s...\n", kAdapterSsid);
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(kAdapterSsid, kAdapterPassword);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(250);
-    Serial.print('.');
+  wm.setConnectTimeout(30);        // give the dongle time to power up & broadcast
+  wm.setConfigPortalTimeout(300);  // don't sit in setup mode forever if no one configures it
+  wm.setAPCallback([](WiFiManager*) { showWifiSetupMessage(); });
+
+  Serial.println(
+      "Joining saved WiFi (or opening setup portal 'OBD-HUD-Setup' if none saved)...");
+  if (!wm.autoConnect("OBD-HUD-Setup")) {
+    Serial.println("No WiFi joined; continuing without it -- will retry next boot.");
+    return;
   }
-  Serial.printf("\nJoined. IP: %s\n", WiFi.localIP().toString().c_str());
+  Serial.printf("Joined %s. IP: %s\n", WiFi.SSID().c_str(),
+                WiFi.localIP().toString().c_str());
 }
 
 void setup() {
@@ -39,9 +85,27 @@ void setup() {
   delay(300);  // let USB-CDC settle
   Serial.println("obd2-esp32-hud starting");
 
+  // Escape hatch to pick a different network later -- there's no touch
+  // input yet to build a real settings button. Send "resetwifi" over Serial
+  // in the first 2s after a reset to forget the saved network and reopen
+  // the config portal on this boot.
+  Serial.println("(send 'resetwifi' now to forget the saved WiFi network)");
+  for (uint32_t start = millis(); millis() - start < 2000;) {
+    if (Serial.available() && Serial.readStringUntil('\n') == "resetwifi") {
+      Serial.println("Forgetting saved WiFi credentials...");
+      wm.resetSettings();
+      break;
+    }
+  }
+
   Display::init();
   HudScreen::init();
   HudScreen::update(obd.snapshot());  // shows "Connection lost..." immediately
+
+  if (kDemoMode) {
+    Serial.println("DEMO MODE: skipping WiFi/ELM327, feeding synthetic data to the HUD.");
+    return;
+  }
 
   connectWifi();
 
@@ -58,7 +122,7 @@ void setup() {
 }
 
 void loop() {
-  const ObdData d = obd.snapshot();
+  const ObdData d = kDemoMode ? demoSnapshot() : obd.snapshot();
   HudScreen::update(d);
   Display::tick();
 

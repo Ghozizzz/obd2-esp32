@@ -2,14 +2,24 @@
 
 #include "obd_service.h"
 
-// LVGL HUD screen, adapted from ../obd2/lib/hud_view.dart's default
-// "big number" template (HudTemplate.number) for the 480x272 landscape
-// panel. Differences from the Dart version, deliberate:
+// LVGL HUD screen, loosely adapted from ../obd2/lib/hud_view.dart's "big
+// number" template but since retuned for this hardware. Deliberate
+// differences from the Dart version:
 //   - Layout is redesigned for 480x272 landscape (the phone version is a
-//     tall portrait stack with a 180pt number -- doesn't fit here).
-//   - Only the big-number template is ported; the bar-graph template
-//     (HudTemplate.bar) is not (no settings screen to switch templates yet).
-//   - The mirror-for-windshield-reflection transform is not ported.
+//     tall portrait stack) and pared down to just two readouts: a big km/h
+//     number and a throttle bar. km/L, L/h, and RPM (shown in the phone
+//     app) are dropped here to keep the windshield-reflected HUD minimal.
+//   - Yellow-on-black color scheme, chosen for reflection legibility off
+//     glass -- the phone app's cyan/white scheme doesn't need to survive
+//     that reflection.
+//   - The throttle bar's scale is 0-25, not the ECU's full 0-100% range:
+//     normal cruising throttle position is usually under 25%, so this
+//     trades off high-throttle resolution for much finer low-throttle
+//     resolution, which is what matters for watching fuel-efficient driving
+//     habits. The label above the bar still shows the real percentage.
+//   - The mirror-for-windshield-reflection *transform* (flipping the image)
+//     is still not ported -- only the color scheme addresses the windshield
+//     use case so far.
 //   - The "No MAF" banner text drops the em dash for a plain hyphen -- the
 //     built-in LVGL font glyph set doesn't include it.
 //   - No settings/back button (no navigation stack on this firmware).
