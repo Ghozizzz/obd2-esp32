@@ -34,7 +34,21 @@ unit and `display.cpp`/`hud_screen.cpp` do not support it.
 Pins in use (QSPI):
 
 - Display (QSPI): CS 45, SCK 47, D0 21, D1 48, D2 40, D3 39, Backlight 1
-- Touch (GT911, not wired up yet): SDA 8, SCL 4, RST 38, INT 3
+- Touch (GT911): SDA 8, SCL 4, RST 38, INT 3
+
+**Panel orientation/polarity — verified on the physical unit, don't change
+these from the datasheet:** `rotation = 0`, `ips = true`. Note `ips=true` does
+not mean "this is an IPS panel"; it means the panel's natural polarity is
+inverted, and it is what makes `tftInit()`'s closing `invertDisplay(false)`
+send `INVON` and render colors correctly. The opposite pair (`rotation 2`,
+`ips false`) was committed earlier with a comment claiming it was hardware
+confirmed — it was not, and it renders the HUD upside down with every color
+complemented (black↔white, yellow↔blue). `touch.cpp`'s mapping is calibrated
+to rotation 0.
+
+If a panel ever looks wrong again, don't guess-and-reflash: the serial
+commands `rot0` / `rot2` and `inv0` / `inv1` toggle both settings live, so all
+four combinations can be checked against the actual screen in seconds.
 
 ## Board facts (confirmed)
 
@@ -119,9 +133,64 @@ Before first upload, edit `kAdapterSsid` / `kAdapterPassword` in
 7. GT911 touch + a minimal settings screen (adapter host/port, mirroring `obd_settings.dart`), stored in NVS
 8. Consider the bar-graph HUD template and session-average marker if wanted
 
+9. On-screen trip history list (the data is already recorded — see below —
+   but there is no LVGL screen for it yet; read it over Serial or off the
+   TF card for now)
+
 Step-by-step walkthrough for where things stand right now (install →
 build → flash-display-only → flash-with-OBD): see
 [NEXT_STEPS.md](NEXT_STEPS.md).
+
+## Trip history
+
+`TripLog` (`src/trip_log.cpp`) records each drive's distance, fuel and
+duration. Two constraints shape it, both worth understanding before changing
+anything:
+
+**No clock.** The board has no RTC, and the only WiFi it joins is the
+adapter's own AP, which has no internet — so SNTP is unavailable and every
+boot starts at zero. Trips carry a monotonic id and their own elapsed time,
+not a date. Consequence: trips can never be auto-merged, because the firmware
+cannot tell whether it was off for 20 seconds or 3 days. **A fuel stop splits
+a drive into two trips.** Fixing this properly means a DS3231 on the spare
+I2C bus (SDA 8 / SCL 4, shared with GT911).
+
+**No graceful shutdown.** Power comes from the cigarette-lighter socket,
+which dies with the ignition — the supply collapses mid-instruction, `loop()`
+gets no final pass, and nothing can be flushed "on stop". So the live trip is
+journalled to `/current.csv` every 10 s, and the *next* boot promotes the last
+intact line to a finished trip in `/trips.csv`. This recovery path runs on
+every single drive, not just after crashes. Worst-case loss is one checkpoint
+interval (~250 m at highway speed).
+
+Storage is **LittleFS on internal flash**, not the TF card: a power cut
+mid-write to a FAT-formatted SD card can corrupt the allocation table and
+lose everything on it, whereas LittleFS is designed to be power-loss safe.
+The 896 KB `spiffs` partition in `huge_app.csv` holds ~20k trips.
+
+**TF card export is disabled** (`kSdExportEnabled` in `src/trip_log.cpp`)
+pending pin verification, and has never run on hardware. The concern is not
+bus contention — the card is on HSPI/SPI3_HOST while the panel drives
+SPI2_HOST — but that `display.cpp` passes `GFX_NOT_DEFINED` for RST, so the
+panel's reset line sits on a board pin the display driver never touches. If
+that pin is one of the four assumed TF pins, bringing the bus up would reset
+the panel out from under `Display::init()`. Confirm the pinout against a
+schematic before enabling. Trip history does not depend on the card.
+
+Trips start on the first sample with `rpm > 0`, not at boot: the lighter
+socket is live in accessory position too, and gating on boot would log a
+phantom 0 km trip every time the key is turned without starting the engine.
+Trips under 0.1 km and 0.01 L are dropped.
+
+Serial commands (there is no on-screen list yet): `trips` prints history and
+the drive in progress, `cleartrips` erases everything. Note that recording is
+active in demo mode too, so the path can be exercised on the desk — run
+`cleartrips` before the first real drive.
+
+The assumed TF card pins (`CS 10 / MOSI 11 / SCK 12 / MISO 13`) are the
+documented Guition pinout, **not verified against a schematic** — see the
+warning above. The card is on HSPI (SPI3_HOST) since the panel drives
+SPI2_HOST, so bus contention was not the problem; a shared control line was.
 
 ## Accuracy notes
 

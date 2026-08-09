@@ -28,9 +28,10 @@ struct ObdData {
 //
 // Note: the raw CAN-sniffing "monitor mode" (beginMonitor/sendRaw/endMonitor
 // in the Dart version, used by a diagnostics screen) is NOT ported here --
-// out of scope for the dash HUD. Trip logging, cost tracking, vehicle
-// profiles etc. also stay phone-side in the Flutter app; this firmware only
-// drives the fuel-economy display.
+// out of scope for the dash HUD. Cost tracking, vehicle profiles etc. stay
+// phone-side in the Flutter app. Trip recording *is* on-device (see
+// trip_log.h), but it rides these snapshots from loop() rather than hooking
+// into this poll task -- keeping flash writes off the OBD core.
 class ObdService {
  public:
   explicit ObdService(Elm327Transport& transport);

@@ -20,4 +20,17 @@ void init();
 // Pump LVGL's timer handler + tick. Call every loop() iteration.
 void tick();
 
+// Whether the panel's begin() reported success. Worth surfacing because a
+// false here means Arduino_TFT::begin() skipped tftInit() and setRotation()
+// after a bus failure, which leaves the panel at its power-on defaults
+// (rotated 180 degrees, colors inverted) while pixel writes still work.
+bool beginOk();
+
+// Live panel tweaks, for finding the right orientation/polarity on real
+// hardware without a rebuild-reflash cycle per guess. Only rotations 0 and 2
+// are offered: 1 and 3 swap the panel to portrait 272x480, which would not
+// match the LVGL driver's registered resolution.
+void setRotation180(bool flipped);
+void setInverted(bool inverted);
+
 }  // namespace Display
