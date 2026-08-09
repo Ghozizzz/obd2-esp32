@@ -4,6 +4,8 @@
 #include <lvgl.h>
 #include <stdio.h>
 
+#include "display.h"
+
 namespace {
 
 // Yellow-on-black, chosen for windshield-HUD legibility: a bright,
@@ -20,6 +22,7 @@ lv_obj_t* g_content = nullptr;       // connected-state widgets
 lv_obj_t* g_disconnected = nullptr;  // "Connection lost..." widgets
 lv_obj_t* g_settings = nullptr;      // settings overlay
 lv_obj_t* g_settingsBtn = nullptr;   // top-right "SET" button that opens it
+lv_obj_t* g_mirrorBtn = nullptr;     // top-left mirror-mode toggle
 bool g_settingsOpen = false;
 void (*g_reconfigureWifiHandler)() = nullptr;
 void (*g_tripHistoryHandler)() = nullptr;
@@ -111,11 +114,30 @@ lv_obj_t* makeSettingsButton(lv_obj_t* parent, lv_coord_t w, lv_coord_t h, const
   return btn;
 }
 
+// The mirror button reads as an ordinary outlined button when mirroring is
+// off and as a filled (inverted) one when it is on -- the same "MIR" caption
+// either way, since at 60x32 there is no room for a longer state word and the
+// fill is the clearer signal at a glance from the driver's seat.
+void styleMirrorButton(bool on) {
+  lv_obj_set_style_bg_color(
+      g_mirrorBtn, on ? lv_color_hex(kYellow) : lv_color_black(), 0);
+  lv_obj_t* label = lv_obj_get_child(g_mirrorBtn, 0);
+  lv_obj_set_style_text_color(
+      label, on ? lv_color_black() : lv_color_hex(kYellow), 0);
+}
+
+void mirrorTapped(lv_event_t*) {
+  const bool on = !Display::mirrored();
+  Display::setMirror(on);
+  styleMirrorButton(on);
+}
+
 void openSettings(lv_event_t*) {
   g_settingsOpen = true;
   lv_obj_add_flag(g_content, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_settingsBtn, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(g_mirrorBtn, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -123,6 +145,7 @@ void doCloseOverlay() {
   g_settingsOpen = false;
   lv_obj_add_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(g_settingsBtn, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(g_mirrorBtn, LV_OBJ_FLAG_HIDDEN);
   // Leaves g_content/g_disconnected both hidden -- the next update() call
   // (every ~5ms from main.cpp's loop()) picks the right one again.
 }
@@ -155,6 +178,23 @@ void init() {
   lv_obj_set_style_text_font(lv_obj_get_child(g_settingsBtn, 0), &lv_font_montserrat_14, 0);
   lv_obj_align(g_settingsBtn, LV_ALIGN_TOP_RIGHT, -6, 6);
   lv_obj_add_event_cb(g_settingsBtn, openSettings, LV_EVENT_CLICKED, nullptr);
+
+  // --- Mirror toggle: the matching top-left button. Lives on `screen` for the
+  // same reason SET does (visible connected or not), and is deliberately one
+  // tap away rather than buried in settings -- it is the control you reach for
+  // when moving the board between "reading it directly" and "reading it
+  // reflected in the windshield".
+  //
+  // Mirroring flips the whole panel image, this button included: with it on,
+  // MIR is physically painted at the top *right* and SET at the top left, both
+  // with reversed lettering -- which is what makes them read correctly in the
+  // reflection. Touch is remapped to match (touch.cpp), so tapping what you
+  // see still works from either side.
+  g_mirrorBtn = makeSettingsButton(screen, 60, 32, "MIR");
+  lv_obj_set_style_text_font(lv_obj_get_child(g_mirrorBtn, 0), &lv_font_montserrat_14, 0);
+  lv_obj_align(g_mirrorBtn, LV_ALIGN_TOP_LEFT, 6, 6);
+  lv_obj_add_event_cb(g_mirrorBtn, mirrorTapped, LV_EVENT_CLICKED, nullptr);
+  styleMirrorButton(Display::mirrored());  // restored from NVS by Display::init()
 
   // --- Connected content ---
   g_content = lv_obj_create(screen);

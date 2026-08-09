@@ -30,6 +30,14 @@ void touchpadRead(lv_indev_drv_t* indev_drv, lv_indev_data_t* data) {
     data->state = LV_INDEV_STATE_PR;
     data->point.x = g_touch.points[0].x;
     data->point.y = g_touch.points[0].y;
+    // Mirror mode flips the image on its way out to the panel (see
+    // Display::setMirror), so a widget LVGL thinks is at x is physically
+    // painted at kWidth-1-x. Undo that on the way in, or every tap lands on
+    // whatever is the same distance from the *other* edge -- e.g. the SET
+    // button would answer taps on the mirror button.
+    if (Display::mirrored()) {
+      data->point.x = Display::kWidth - 1 - data->point.x;
+    }
     if (kDebugLog && !wasTouched) {
       Serial.printf("Touch DOWN raw=(%d,%d) size=%d\n", g_touch.points[0].x,
                     g_touch.points[0].y, g_touch.points[0].size);

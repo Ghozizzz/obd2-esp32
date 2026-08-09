@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+#include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <lvgl.h>
 
@@ -25,6 +26,20 @@ lv_color_t* g_buf1 = nullptr;
 lv_color_t* g_buf2 = nullptr;
 bool g_beginOk = false;
 
+// Windshield-reflection mirror mode -- see Display::setMirror(). Kept here,
+// at the flush, rather than as a transform on the LVGL objects: LVGL 8 has no
+// horizontal-flip transform for ordinary widgets (only lv_img zoom/rotate),
+// and flipping at this level also catches the settings/WiFi/trips overlays
+// for free.
+bool g_mirror = false;
+
+// Survives reboots, so the HUD is not left needing a tap every key-on. Its own
+// tiny NVS namespace -- WiFi credentials live in WiFiManager's, trips in
+// LittleFS.
+Preferences g_prefs;
+constexpr char kPrefsNamespace[] = "hud";
+constexpr char kPrefMirror[] = "mirror";
+
 // Push LVGL's rendered rectangle straight to the panel over QSPI. Matches
 // the working flush routine documented for this board (profi-max's
 // JC4827W543_4.3inch_ESP32S3_board repo) -- writes directly against the
@@ -33,10 +48,29 @@ void IRAM_ATTR dispFlush(lv_disp_drv_t* disp, const lv_area_t* area,
                           lv_color_t* color_p) {
   const uint32_t w = area->x2 - area->x1 + 1;
   const uint32_t h = area->y2 - area->y1 + 1;
+  uint16_t* px = (uint16_t*)&color_p->full;
+  lv_coord_t x = area->x1;
+
+  if (g_mirror) {
+    // Reverse each row of the rendered block, then land it in the horizontally
+    // mirrored column range. Rewriting the buffer in place is safe: LVGL
+    // re-renders every invalidated area from scratch and never reads back what
+    // it handed to flush_cb. At LV_COLOR_DEPTH 16 and a 480x40 draw buffer
+    // that is ~19k swaps per flush -- negligible next to the QSPI transfer.
+    for (uint32_t row = 0; row < h; ++row) {
+      uint16_t* line = px + row * w;
+      for (uint32_t i = 0, j = w - 1; i < j; ++i, --j) {
+        const uint16_t t = line[i];
+        line[i] = line[j];
+        line[j] = t;
+      }
+    }
+    x = Display::kWidth - 1 - area->x2;
+  }
 
   g_panel->startWrite();
-  g_panel->setAddrWindow(area->x1, area->y1, w, h);
-  g_panel->writePixels((uint16_t*)&color_p->full, w * h);
+  g_panel->setAddrWindow(x, area->y1, w, h);
+  g_panel->writePixels(px, w * h);
   g_panel->endWrite();
 
   lv_disp_flush_ready(disp);
@@ -47,6 +81,11 @@ void IRAM_ATTR dispFlush(lv_disp_drv_t* disp, const lv_area_t* area,
 namespace Display {
 
 void init() {
+  // Before the panel comes up, so the first frame is already drawn in
+  // whichever mode the HUD was left in.
+  g_prefs.begin(kPrefsNamespace, false);
+  g_mirror = g_prefs.getBool(kPrefMirror, false);
+
   pinMode(kPinBacklight, OUTPUT);
   digitalWrite(kPinBacklight, HIGH);  // full brightness; PWM dimming TODO
 
@@ -118,5 +157,16 @@ void setRotation180(bool flipped) {
 }
 
 void setInverted(bool inverted) { g_panel->invertDisplay(inverted); }
+
+void setMirror(bool on) {
+  if (on == g_mirror) return;
+  g_mirror = on;
+  g_prefs.putBool(kPrefMirror, on);
+  // Only newly invalidated areas go through flush_cb, so without this the
+  // screen would stay half-flipped until each part happened to redraw.
+  lv_obj_invalidate(lv_scr_act());
+}
+
+bool mirrored() { return g_mirror; }
 
 }  // namespace Display

@@ -8,10 +8,11 @@ folder so it's easy to copy logic across while porting.
 
 **Scope**: only the fuel-economy HUD (what `hud_view.dart`'s big-number
 template shows) is ported — live km/L, throttle, speed, L/h, RPM, no-MAF
-banner, connection-lost state. Trip logging, cost tracking, vehicle
-profiles, CSV import, the bar-graph HUD template, mirror mode, and settings
-UI all stay in the phone app / are future work here; this firmware has no
-persistent trip storage and no touch input yet.
+banner, connection-lost state — plus on-device trip logging, GT911 touch, an
+on-screen settings/WiFi/trip-history UI, and a `MIR` button that mirrors the
+display for windshield-reflection use. Cost tracking, vehicle profiles, CSV
+import, and the bar-graph HUD template stay in the phone app / are future
+work here.
 
 Why a rewrite and not a port in the usual sense: the ESP32-S3 is a
 microcontroller (FreeRTOS, no OS, a few hundred KB RAM + PSRAM) — it cannot
@@ -94,7 +95,7 @@ HudScreen (src/hud_screen.cpp) — the actual widgets (LVGL)
 | `src/main.cpp` | `obd2/lib/hud_screen.dart` (partial) | wires WiFi + ObdService + Display + HudScreen together |
 
 **Not yet ported / out of scope for now**: `hud_view.dart`'s bar-graph
-template, the mirror-for-windshield transform, the back button/navigation,
+template, the back button/navigation,
 `obd_settings.dart` (adapter host/port + hudColor are hardcoded in
 `main.cpp`/`hud_screen.cpp` for now), GT911 touch input.
 

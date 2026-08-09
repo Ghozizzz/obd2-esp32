@@ -17,9 +17,12 @@
 //     trades off high-throttle resolution for much finer low-throttle
 //     resolution, which is what matters for watching fuel-efficient driving
 //     habits. The label above the bar still shows the real percentage.
-//   - The mirror-for-windshield-reflection *transform* (flipping the image)
-//     is still not ported -- only the color scheme addresses the windshield
-//     use case so far.
+//   - The mirror-for-windshield-reflection transform is ported, but lower
+//     down: a top-left "MIR" button toggles Display::setMirror(), which flips
+//     the whole panel image (overlays and buttons included) in the LVGL flush
+//     callback, where the Dart version wraps only the HUD widgets in a
+//     Transform. It is a live on-screen toggle here rather than a settings
+//     switch, and is remembered in NVS across reboots.
 //   - The "No MAF" banner text drops the em dash for a plain hyphen -- the
 //     built-in LVGL font glyph set doesn't include it.
 //   - A small always-visible "SET" button (top-right, needs Touch::init())
