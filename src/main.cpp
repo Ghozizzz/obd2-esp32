@@ -20,6 +20,7 @@
 #include "obd_transport.h"
 #include "touch.h"
 #include "trip_log.h"
+#include "trips_screen.h"
 #include "wifi_setup.h"
 
 // DEMO MODE: skips WiFi/ELM327 entirely and feeds the HUD synthetic,
@@ -160,7 +161,9 @@ void setup() {
   Touch::init();
   HudScreen::init();
   WifiSetup::init();
+  TripsScreen::init();  // after HudScreen::init() -- must layer above settings
   HudScreen::setReconfigureWifiHandler(WifiSetup::open);
+  HudScreen::setTripHistoryHandler(TripsScreen::open);
   HudScreen::update(obd.snapshot());  // shows "Connection lost..." immediately
 
   // Finalises the trip the last key-off interrupted. Deliberately does NOT

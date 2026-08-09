@@ -22,6 +22,7 @@ lv_obj_t* g_settings = nullptr;      // settings overlay
 lv_obj_t* g_settingsBtn = nullptr;   // top-right "SET" button that opens it
 bool g_settingsOpen = false;
 void (*g_reconfigureWifiHandler)() = nullptr;
+void (*g_tripHistoryHandler)() = nullptr;
 
 lv_obj_t* g_banner = nullptr;
 lv_obj_t* g_speedCanvas = nullptr;
@@ -127,6 +128,12 @@ void doCloseOverlay() {
 }
 
 void backButtonTapped(lv_event_t*) { doCloseOverlay(); }
+
+void tripHistoryTapped(lv_event_t*) {
+  // Leaves g_settingsOpen true on purpose: it is what keeps update() from
+  // repainting the HUD over the screen we are about to open.
+  if (g_tripHistoryHandler) g_tripHistoryHandler();
+}
 
 void reconfigureWifiTapped(lv_event_t*) {
   if (g_reconfigureWifiHandler) g_reconfigureWifiHandler();
@@ -252,8 +259,10 @@ void init() {
   lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 20);
   lv_label_set_text(title, "Settings");
 
-  lv_obj_t* wifiBtn = makeSettingsButton(g_settings, 320, 64, "Reconfigure WiFi");
-  lv_obj_align(wifiBtn, LV_ALIGN_CENTER, 0, -30);
+  // Two stacked buttons plus a Back at the bottom -- tight on a 272px-tall
+  // panel, so the heights below are sized to fit without overlapping.
+  lv_obj_t* wifiBtn = makeSettingsButton(g_settings, 320, 52, "Reconfigure WiFi");
+  lv_obj_align(wifiBtn, LV_ALIGN_CENTER, 0, -46);
   lv_obj_add_event_cb(wifiBtn, reconfigureWifiTapped, LV_EVENT_CLICKED, nullptr);
 
   lv_obj_t* wifiNote = lv_label_create(g_settings);
@@ -262,11 +271,15 @@ void init() {
   lv_obj_set_width(wifiNote, 360);
   lv_label_set_long_mode(wifiNote, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(wifiNote, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align_to(wifiNote, wifiBtn, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
+  lv_obj_align_to(wifiNote, wifiBtn, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
   lv_label_set_text(wifiNote, "Scan for and connect to a network right here");
 
-  lv_obj_t* backBtn = makeSettingsButton(g_settings, 200, 50, "Back");
-  lv_obj_align(backBtn, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_obj_t* tripsBtn = makeSettingsButton(g_settings, 320, 52, "Trip History");
+  lv_obj_align(tripsBtn, LV_ALIGN_CENTER, 0, 42);
+  lv_obj_add_event_cb(tripsBtn, tripHistoryTapped, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t* backBtn = makeSettingsButton(g_settings, 200, 44, "Back");
+  lv_obj_align(backBtn, LV_ALIGN_BOTTOM_MID, 0, -12);
   lv_obj_add_event_cb(backBtn, backButtonTapped, LV_EVENT_CLICKED, nullptr);
 
   lv_obj_add_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
@@ -299,6 +312,8 @@ void update(const ObdData& d) {
 }
 
 void setReconfigureWifiHandler(void (*handler)()) { g_reconfigureWifiHandler = handler; }
+
+void setTripHistoryHandler(void (*handler)()) { g_tripHistoryHandler = handler; }
 
 void closeOverlay() { doCloseOverlay(); }
 

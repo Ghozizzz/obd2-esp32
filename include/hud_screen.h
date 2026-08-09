@@ -43,6 +43,11 @@ void update(const ObdData& d);
 // Wired to WifiSetup::open() in main.cpp.
 void setReconfigureWifiHandler(void (*handler)());
 
+// Called when the settings screen's "Trip History" button is tapped. Wired to
+// TripsScreen::open() in main.cpp. Kept as a handler, like the WiFi one, so
+// this file doesn't need to know about the screens it can open.
+void setTripHistoryHandler(void (*handler)());
+
 // Hides any HudScreen overlay (currently just the settings screen) and
 // returns to the main HUD. Public so other modules opened *from* settings
 // (WifiSetup's cancel button) can back all the way out, not just settings'

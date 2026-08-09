@@ -133,9 +133,7 @@ Before first upload, edit `kAdapterSsid` / `kAdapterPassword` in
 7. GT911 touch + a minimal settings screen (adapter host/port, mirroring `obd_settings.dart`), stored in NVS
 8. Consider the bar-graph HUD template and session-average marker if wanted
 
-9. On-screen trip history list (the data is already recorded — see below —
-   but there is no LVGL screen for it yet; read it over Serial or off the
-   TF card for now)
+9. ~~On-screen trip history list~~ done — `SET` → `Trip History`
 
 Step-by-step walkthrough for where things stand right now (install →
 build → flash-display-only → flash-with-OBD): see
@@ -182,10 +180,19 @@ socket is live in accessory position too, and gating on boot would log a
 phantom 0 km trip every time the key is turned without starting the engine.
 Trips under 0.1 km and 0.01 L are dropped.
 
-Serial commands (there is no on-screen list yet): `trips` prints history and
-the drive in progress, `cleartrips` erases everything. Note that recording is
-active in demo mode too, so the path can be exercised on the desk — run
-`cleartrips` before the first real drive.
+**Viewing it on the HUD:** tap `SET` (top-right) → `Trip History`
+(`src/trips_screen.cpp`). Newest first, with the drive in progress shown at
+the top in orange — it stays there until the next boot promotes it, since a
+trip is only finished by the power cut that ends it. The header totals every
+stored trip; the list itself is capped at 50 rows, because rows are LVGL
+objects and flash holds far more trips than are worth scrolling on a 272px
+screen. "Back" returns to the HUD rather than to Settings — there is still no
+navigation stack.
+
+Serial commands: `trips` prints the full history and the drive in progress,
+`cleartrips` erases everything. Note that recording is active in demo mode
+too, so the path can be exercised on the desk — run `cleartrips` before the
+first real drive.
 
 The assumed TF card pins (`CS 10 / MOSI 11 / SCK 12 / MISO 13`) are the
 documented Guition pinout, **not verified against a schematic** — see the
