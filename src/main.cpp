@@ -27,7 +27,7 @@
 // animated data instead -- lets the display/layout be checked without the
 // car running (no adapter to join). Set back to false + reflash to return
 // to the real adapter path.
-constexpr bool kDemoMode = true;
+constexpr bool kDemoMode = false;
 
 static Elm327Transport transport("192.168.0.10", 35000);
 static ObdService obd(transport);
@@ -125,14 +125,15 @@ static void showWifiSetupMessage() {
 // persists it (ESP32's own WiFi NVS storage) so every later boot reconnects
 // automatically with no portal needed.
 static void connectWifi() {
-  wm.setConnectTimeout(30);        // give the dongle time to power up & broadcast
-  wm.setConfigPortalTimeout(300);  // don't sit in setup mode forever if no one configures it
+  constexpr uint16_t kConnectTimeoutSec = 5;
+  wm.setConnectTimeout(kConnectTimeoutSec);  // fail quickly; never hold the boot screen for 30s
+  wm.setConfigPortalTimeout(0);    // keep the HUD usable; don't trap the board in AP mode
+  wm.setConfigPortalBlocking(false);  // do not block the app while setup portal is idle
   wm.setAPCallback([](WiFiManager*) { showWifiSetupMessage(); });
 
-  Serial.println(
-      "Joining saved WiFi (or opening setup portal 'OBD-HUD-Setup' if none saved)...");
+  Serial.println("Joining saved WiFi; if that fails, continue showing the HUD without it.");
   if (!wm.autoConnect("OBD-HUD-Setup")) {
-    Serial.println("No WiFi joined; continuing without it -- will retry next boot.");
+    Serial.println("No WiFi joined; continuing without it -- HUD remains usable.");
     return;
   }
   Serial.printf("Joined %s. IP: %s\n", WiFi.SSID().c_str(),
@@ -144,19 +145,6 @@ void setup() {
   delay(300);  // let USB-CDC settle
   Serial.println("obd2-esp32-hud starting");
 
-  // Secondary escape hatch (the settings screen's "Reconfigure WiFi" button
-  // is the normal way now): send "resetwifi" over Serial in the first 2s
-  // after a reset to forget the saved network and reopen the config portal
-  // on this boot. Useful if touch isn't working for some reason.
-  Serial.println("(send 'resetwifi' now to forget the saved WiFi network)");
-  for (uint32_t start = millis(); millis() - start < 2000;) {
-    if (Serial.available() && Serial.readStringUntil('\n') == "resetwifi") {
-      Serial.println("Forgetting saved WiFi credentials...");
-      wm.resetSettings();
-      break;
-    }
-  }
-
   Display::init();
   Touch::init();
   HudScreen::init();
@@ -164,7 +152,14 @@ void setup() {
   TripsScreen::init();  // after HudScreen::init() -- must layer above settings
   HudScreen::setReconfigureWifiHandler(WifiSetup::open);
   HudScreen::setTripHistoryHandler(TripsScreen::open);
-  HudScreen::update(obd.snapshot());  // shows "Connection lost..." immediately
+  ObdData loading;
+  loading.connected = false;
+  loading.isConnecting = true;
+  loading.error = "Starting...";
+  HudScreen::update(loading);
+  // Flush the first frame before filesystem or network setup begins. This
+  // gives immediate visual confirmation that the unit booted successfully.
+  Display::tick();
 
   // Finalises the trip the last key-off interrupted. Deliberately does NOT
   // call exportToSd() -- bringing up SPI on the unverified TF pins resets the
@@ -178,21 +173,31 @@ void setup() {
     return;
   }
 
+  ObdData wifiConnecting;
+  wifiConnecting.connected = false;
+  wifiConnecting.isConnecting = true;
+  wifiConnecting.error = "Connecting WiFi...";
+  HudScreen::update(wifiConnecting);
+  Display::tick();
+
   connectWifi();
+
+  ObdData connecting;
+  connecting.connected = false;
+  connecting.isConnecting = true;
+  connecting.error = WiFi.status() == WL_CONNECTED
+                         ? "Connecting to OBD2..."
+                         : "No WiFi connection";
+  HudScreen::update(connecting);
 
   Serial.println("Connecting to ELM327...");
   obd.start();
-
-  const ObdData initial = obd.snapshot();
-  if (!initial.connected) {
-    Serial.printf("ELM327 connect failed: %s\n", initial.error.c_str());
-  } else {
-    Serial.printf("Connected. MAF sensor: %s\n",
-                   initial.mafSupported ? "yes" : "no (speed-density estimate)");
-  }
+  Serial.println("ELM327 connection started in background; HUD remains responsive.");
 }
 
 void loop() {
+  // Required by WiFiManager's non-blocking setup portal.
+  wm.process();
   const ObdData d = kDemoMode ? demoSnapshot() : obd.snapshot();
   HudScreen::update(d);
   // Records in demo mode too, so the whole journal/recovery path can be

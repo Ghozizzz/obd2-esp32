@@ -328,24 +328,40 @@ void init() {
 void update(const ObdData& d) {
   if (g_settingsOpen) return;  // don't fight the settings overlay for visibility
 
-  if (!d.connected) {
-    lv_obj_clear_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(g_content, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(g_errorLabel, d.hasError ? d.error.c_str() : "");
-    return;
-  }
-  lv_obj_add_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
+  // Keep the main HUD visible at all times. If the adapters/WiFi are still
+  // trying to connect, show a brief "connecting..." overlay without hiding the
+  // actual dash layout, and keep the MIR/SET buttons accessible.
   lv_obj_clear_flag(g_content, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
 
-  if (d.mafSupported) {
+  const bool connected = d.connected;
+  const bool connecting = d.isConnecting;
+  const int speed = connected ? d.speed : 0;
+  const double throttle = connected ? d.throttle : 0.0;
+  const bool mafSupported = connected ? d.mafSupported : false;
+
+  if (connecting) {
+    lv_label_set_text(g_errorLabel,
+                      d.error.empty() ? "Connecting..." : d.error.c_str());
+    lv_obj_clear_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(g_content, LV_OBJ_FLAG_HIDDEN);
+  } else if (!connected) {
+    lv_label_set_text(g_errorLabel, d.hasError ? d.error.c_str() : "Offline");
+    lv_obj_clear_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_label_set_text(g_errorLabel, "");
+    lv_obj_add_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
+  }
+
+  if (mafSupported) {
     lv_obj_add_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
   } else {
     lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
   }
 
-  drawSpeedCanvas(g_speedCanvas, d.speed);
+  drawSpeedCanvas(g_speedCanvas, speed);
 
-  double barValue = d.throttle;
+  double barValue = throttle;
   if (barValue < 0) barValue = 0;
   if (barValue > kThrottleBarMax) barValue = kThrottleBarMax;
   lv_bar_set_value(g_throttleBar, (int)barValue, LV_ANIM_OFF);

@@ -19,6 +19,7 @@ struct ObdData {
   int rpm = 0;
   bool mafSupported = true;
   bool connected = false;
+  bool isConnecting = false;  // true while WiFi/ELM327 is still trying to connect
   bool hasError = false;
   std::string error;
 };
@@ -37,8 +38,8 @@ class ObdService {
   explicit ObdService(Elm327Transport& transport);
   ~ObdService();
 
-  // Connect, check MAF support, and start the poll task. Safe to call once;
-  // check snapshot().connected / .error afterwards.
+  // Start the background task. The socket connection, ELM327 handshake, MAF
+  // check, and polling all happen there so the UI task never blocks on OBD I/O.
   void start();
 
   void stop();

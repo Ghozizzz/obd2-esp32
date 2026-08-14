@@ -25,30 +25,30 @@ void ObdService::start() {
   sumSpeed_ = 0;
   sumLh_ = 0;
 
-  if (!transport_.connect()) {
-    xSemaphoreTake(mutex_, portMAX_DELAY);
-    state_.connected = false;
-    state_.hasError = true;
-    state_.error = "connect failed";
-    xSemaphoreGive(mutex_);
-    return;
-  }
-
   xSemaphoreTake(mutex_, portMAX_DELAY);
-  state_.connected = true;
+  state_.connected = false;
+  state_.isConnecting = true;
   state_.hasError = false;
+  state_.error.clear();
   xSemaphoreGive(mutex_);
 
-  checkMafSupport();
-
   running_ = true;
-  xTaskCreatePinnedToCore(taskTrampoline, "obd_poll", kStackSize, this,
-                           kPriority, &task_, kCore);
+  if (xTaskCreatePinnedToCore(taskTrampoline, "obd_poll", kStackSize, this,
+                              kPriority, &task_, kCore) != pdPASS) {
+    running_ = false;
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    state_.isConnecting = false;
+    state_.hasError = true;
+    state_.error = "could not start OBD task";
+    xSemaphoreGive(mutex_);
+  }
 }
 
 void ObdService::stop() {
-  if (!running_) return;
+  if (!running_ && !task_) return;
   running_ = false;
+  // Closing the socket also releases a task currently waiting for a reply.
+  transport_.close();
   // taskLoop() checks running_ each iteration; it signals stopped_ right
   // before returning (and the trampoline then self-deletes). Wait on the
   // semaphore rather than polling eTaskGetState(task_) -- once a task calls
@@ -58,9 +58,9 @@ void ObdService::stop() {
     xSemaphoreTake(stopped_, pdMS_TO_TICKS(1000));
     task_ = nullptr;
   }
-  transport_.close();
   xSemaphoreTake(mutex_, portMAX_DELAY);
   state_.connected = false;
+  state_.isConnecting = false;
   xSemaphoreGive(mutex_);
 }
 
@@ -151,6 +151,30 @@ bool ObdService::readIat(int& out) {
 }
 
 void ObdService::taskLoop() {
+  if (!transport_.connect()) {
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    state_.connected = false;
+    state_.isConnecting = false;
+    state_.hasError = true;
+    state_.error = "connect failed";
+    xSemaphoreGive(mutex_);
+    return;
+  }
+
+  if (!running_) {
+    transport_.close();
+    return;
+  }
+
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  state_.connected = true;
+  state_.isConnecting = false;
+  state_.hasError = false;
+  state_.error.clear();
+  xSemaphoreGive(mutex_);
+
+  checkMafSupport();
+
   while (running_ && transport_.isConnected()) {
     int speed = 0, rpm = 0;
     double throttle = 0;
