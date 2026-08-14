@@ -9,8 +9,9 @@ folder so it's easy to copy logic across while porting.
 **Scope**: only the fuel-economy HUD (what `hud_view.dart`'s big-number
 template shows) is ported — live km/L, throttle, speed, L/h, RPM, no-MAF
 banner, connection-lost state — plus on-device trip logging, GT911 touch, an
-on-screen settings/WiFi/trip-history UI, and a `MIR` button that mirrors the
-display for windshield-reflection use. Cost tracking, vehicle profiles, CSV
+on-screen settings/WiFi/trip-history UI, a `MIR` button that mirrors the
+display for windshield-reflection use, and a `ROT` button for upside-down
+mounting. Both display choices persist across restarts. Cost tracking, vehicle profiles, CSV
 import, and the bar-graph HUD template stay in the phone app / are future
 work here.
 

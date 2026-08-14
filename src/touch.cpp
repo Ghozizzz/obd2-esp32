@@ -30,6 +30,12 @@ void touchpadRead(lv_indev_drv_t* indev_drv, lv_indev_data_t* data) {
     data->state = LV_INDEV_STATE_PR;
     data->point.x = g_touch.points[0].x;
     data->point.y = g_touch.points[0].y;
+    // A 180-degree panel rotation reverses both physical axes while LVGL
+    // continues drawing in its fixed 480x272 coordinate space.
+    if (Display::rotated180()) {
+      data->point.x = Display::kWidth - 1 - data->point.x;
+      data->point.y = Display::kHeight - 1 - data->point.y;
+    }
     // Mirror mode flips the image on its way out to the panel (see
     // Display::setMirror), so a widget LVGL thinks is at x is physically
     // painted at kWidth-1-x. Undo that on the way in, or every tap lands on

@@ -23,6 +23,7 @@ lv_obj_t* g_disconnected = nullptr;  // "Connection lost..." widgets
 lv_obj_t* g_settings = nullptr;      // settings overlay
 lv_obj_t* g_settingsBtn = nullptr;   // top-right "SET" button that opens it
 lv_obj_t* g_mirrorBtn = nullptr;     // top-left mirror-mode toggle
+lv_obj_t* g_rotationBtn = nullptr;   // below MIR: 180-degree rotation toggle
 bool g_settingsOpen = false;
 void (*g_reconfigureWifiHandler)() = nullptr;
 void (*g_tripHistoryHandler)() = nullptr;
@@ -132,12 +133,27 @@ void mirrorTapped(lv_event_t*) {
   styleMirrorButton(on);
 }
 
+void styleRotationButton(bool on) {
+  lv_obj_set_style_bg_color(
+      g_rotationBtn, on ? lv_color_hex(kYellow) : lv_color_black(), 0);
+  lv_obj_t* label = lv_obj_get_child(g_rotationBtn, 0);
+  lv_obj_set_style_text_color(
+      label, on ? lv_color_black() : lv_color_hex(kYellow), 0);
+}
+
+void rotationTapped(lv_event_t*) {
+  const bool on = !Display::rotated180();
+  Display::setRotation180(on);
+  styleRotationButton(on);
+}
+
 void openSettings(lv_event_t*) {
   g_settingsOpen = true;
   lv_obj_add_flag(g_content, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_disconnected, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_settingsBtn, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_mirrorBtn, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(g_rotationBtn, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -146,6 +162,7 @@ void doCloseOverlay() {
   lv_obj_add_flag(g_settings, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(g_settingsBtn, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(g_mirrorBtn, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(g_rotationBtn, LV_OBJ_FLAG_HIDDEN);
   // Leaves g_content/g_disconnected both hidden -- the next update() call
   // (every ~5ms from main.cpp's loop()) picks the right one again.
 }
@@ -195,6 +212,15 @@ void init() {
   lv_obj_align(g_mirrorBtn, LV_ALIGN_TOP_LEFT, 6, 6);
   lv_obj_add_event_cb(g_mirrorBtn, mirrorTapped, LV_EVENT_CLICKED, nullptr);
   styleMirrorButton(Display::mirrored());  // restored from NVS by Display::init()
+
+  // Upside-down installation toggle, directly below MIR. Like mirror mode,
+  // its filled state means enabled and the setting survives power cycles.
+  g_rotationBtn = makeSettingsButton(screen, 60, 32, "ROT");
+  lv_obj_set_style_text_font(lv_obj_get_child(g_rotationBtn, 0),
+                             &lv_font_montserrat_14, 0);
+  lv_obj_align_to(g_rotationBtn, g_mirrorBtn, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
+  lv_obj_add_event_cb(g_rotationBtn, rotationTapped, LV_EVENT_CLICKED, nullptr);
+  styleRotationButton(Display::rotated180());
 
   // --- Connected content ---
   g_content = lv_obj_create(screen);

@@ -30,7 +30,11 @@ bool beginOk();
 // hardware without a rebuild-reflash cycle per guess. Only rotations 0 and 2
 // are offered: 1 and 3 swap the panel to portrait 272x480, which would not
 // match the LVGL driver's registered resolution.
+// Rotate the complete display 180 degrees for installations where the board
+// is mounted upside down. The choice is persisted in NVS and touch.cpp
+// applies the matching coordinate transform.
 void setRotation180(bool flipped);
+bool rotated180();
 void setInverted(bool inverted);
 
 // Mirror mode: horizontally flip everything the panel shows, so the image

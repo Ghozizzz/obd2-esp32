@@ -32,6 +32,7 @@ bool g_beginOk = false;
 // and flipping at this level also catches the settings/WiFi/trips overlays
 // for free.
 bool g_mirror = false;
+bool g_rotated180 = false;
 
 // Survives reboots, so the HUD is not left needing a tap every key-on. Its own
 // tiny NVS namespace -- WiFi credentials live in WiFiManager's, trips in
@@ -39,6 +40,7 @@ bool g_mirror = false;
 Preferences g_prefs;
 constexpr char kPrefsNamespace[] = "hud";
 constexpr char kPrefMirror[] = "mirror";
+constexpr char kPrefRotation[] = "rot180";
 
 // Push LVGL's rendered rectangle straight to the panel over QSPI. Matches
 // the working flush routine documented for this board (profi-max's
@@ -85,6 +87,7 @@ void init() {
   // whichever mode the HUD was left in.
   g_prefs.begin(kPrefsNamespace, false);
   g_mirror = g_prefs.getBool(kPrefMirror, false);
+  g_rotated180 = g_prefs.getBool(kPrefRotation, false);
 
   pinMode(kPinBacklight, OUTPUT);
   digitalWrite(kPinBacklight, HIGH);  // full brightness; PWM dimming TODO
@@ -108,10 +111,10 @@ void init() {
   // unit, and touch.cpp's mapping is already calibrated to it. Rotations 1/3
   // would swap the panel to portrait 272x480 and no longer match the
   // resolution registered with LVGL below.
-  constexpr uint8_t kRotation = 0;
   constexpr bool kIps = true;
 
-  g_panel = new Arduino_NV3041A(g_bus, GFX_NOT_DEFINED /* RST */, kRotation,
+  g_panel = new Arduino_NV3041A(g_bus, GFX_NOT_DEFINED /* RST */,
+                                 g_rotated180 ? 2 : 0,
                                  kIps);
 
   // Check the return value -- it used to be dropped on the floor.
@@ -149,12 +152,17 @@ void tick() { lv_timer_handler(); }
 bool beginOk() { return g_beginOk; }
 
 void setRotation180(bool flipped) {
+  if (flipped == g_rotated180) return;
+  g_rotated180 = flipped;
   g_panel->setRotation(flipped ? 2 : 0);
+  g_prefs.putBool(kPrefRotation, flipped);
   // setRotation only changes how future writes are mapped; nothing repaints on
   // its own, so force LVGL to redraw the whole screen or the change is
   // invisible until something else happens to invalidate it.
   lv_obj_invalidate(lv_scr_act());
 }
+
+bool rotated180() { return g_rotated180; }
 
 void setInverted(bool inverted) { g_panel->invertDisplay(inverted); }
 
